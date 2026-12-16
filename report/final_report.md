@@ -1,14 +1,16 @@
 # Remaining Useful Life Prediction of Turbofan Engines Using Multi-Sensor Time-Series Data
 
+> **Evidence note:** This is an archived course write-up, not a current validation report. See the [README](../README.md) for the independently reproduced no-sensor baseline, the limits of the validation split, and the discrepancy between previously reported model metrics. The historical model metrics below have not been reproduced here. Do not use this prototype for maintenance decisions.
+
 ---
 
 ## 1. Introduction
 
-Jet engine maintenance is an arms race against physics. Every flight cycle subjects turbine blades to thermal fatigue, compressor coatings to erosion, and bearings to cumulative wear. The industry response has historically been conservative: replace parts on a fixed schedule, regardless of their actual condition. This keeps planes flying safely, but at enormous cost — airlines routinely discard components with 30–50% of their useful life remaining.
+This course project studies remaining useful life prediction on simulated turbofan trajectories.
 
 The alternative — **condition-based predictive maintenance** — requires solving a specific technical problem: given a stream of in-situ sensor measurements, predict how many more operational cycles a component can safely endure. This is the **Remaining Useful Life (RUL) prediction** problem.
 
-This project implements a complete RUL prediction pipeline for turbofan engines. The system ingests raw multi-sensor time-series data, transforms it into fixed-length sequences, passes those sequences through a hybrid CNN-BiLSTM-Attention model, and outputs both a point prediction and a calibrated uncertainty interval via Monte Carlo Dropout. The pipeline is designed for reproducibility, deployment, and extension — not just as a one-off experiment.
+The code ingests sensor histories, creates fixed-length windows and uses a CNN-BiLSTM-attention model to estimate RUL. Monte Carlo dropout measures variation across stochastic predictions; its interval is not calibrated for maintenance use.
 
 ---
 
@@ -151,7 +153,7 @@ Dropout (p=0.3) is applied at five points in the architecture: CNN blocks, LSTM 
 | **MAE** | 12.07 | Average absolute error of ~12 cycles. More robust to outliers than RMSE. |
 | **NASA Score** | 438.59 | Asymmetric penalty function (late predictions penalized harder). Lower is better. |
 | **MC Dropout RMSE** | 15.30 | Aggregating 50 stochastic forward passes barely increases error — the uncertainty estimate is "free." |
-| **Mean σ** | ±10.51 | Average 68% confidence band width. Well-calibrated: engines near failure get ±5, healthy engines get ±15. |
+| **Mean σ** | 10.51 cycles | Historical standard deviation across stochastic predictions; not an interval coverage estimate. |
 
 ### 7.2 Benchmark Context
 
@@ -195,17 +197,17 @@ At inference, we run the model 50 times with dropout active. Each pass samples a
 
 ### 8.2 Calibration
 
-The uncertainty calibration plot shows that engines for which the model reports higher uncertainty *do* tend to have larger absolute errors. This is the key property of a useful uncertainty estimate — it's not just noise, it correlates with actual prediction difficulty.
+The plot compares observed absolute error with dropout spread; it is an exploratory diagnostic, not a calibrated coverage measurement.
 
 ### 8.3 Practical Interpretation
 
 For a maintenance engineer, the output looks like:
 
-> *Engine #42: predicted RUL = 35 cycles (95% CI: 14–56)*
+> *Engine #42: predicted RUL = 35 cycles (two-standard-deviation band: 14–56)*
 
 The wide interval flags this engine for closer monitoring. Compare with:
 
-> *Engine #17: predicted RUL = 8 cycles (95% CI: 3–13)*
+> *Engine #17: predicted RUL = 8 cycles (two-standard-deviation band: 3–13)*
 
 The tight interval and low RUL trigger an immediate maintenance order.
 
@@ -215,7 +217,7 @@ The tight interval and low RUL trigger an immediate maintenance order.
 
 ### 9.1 FastAPI Service
 
-A production-ready REST API (`api/main.py`) exposes three endpoints:
+The local FastAPI prototype (`api/main.py`) exposes three endpoints:
 
 | Endpoint | Method | Purpose |
 |---|---|---|
@@ -223,7 +225,7 @@ A production-ready REST API (`api/main.py`) exposes three endpoints:
 | `/model/info` | GET | Architecture metadata |
 | `/predict` | POST | RUL prediction with uncertainty |
 
-The `/predict` endpoint accepts a 2D sensor array, applies the persisted scaler, runs MC Dropout inference, and returns the mean prediction, standard deviation, and 95% confidence interval.
+The `/predict` endpoint accepts a 2D sensor array, applies the persisted scaler when requested, and reports the mean, standard deviation, and approximate mean ± two standard deviations across dropout passes.
 
 ### 9.2 Streamlit Dashboard
 
@@ -246,11 +248,11 @@ An interactive web application (`app/streamlit_app.py`) provides:
 
 ## 11. Conclusion
 
-This project demonstrates that a moderately sized hybrid architecture — CNN for local features, BiLSTM for sequential memory, attention for adaptive weighting — can achieve competitive RUL prediction on FD001 while providing well-calibrated uncertainty estimates at near-zero additional cost.
+The project demonstrates an FD001 benchmark pipeline using a CNN-BiLSTM-attention model and exploratory dropout uncertainty estimates.
 
-The engineering contributions are as important as the modeling ones: engine-level data splitting prevents leakage, scaler persistence ensures deployment consistency, and the modular codebase separates data, model, training, and serving concerns cleanly enough that swapping in a Transformer backbone requires changing one command-line flag.
+The code groups model training and validation windows by engine, and keeps the official test file out of scaler fitting. The scaler is fit on the full training file before validation data is selected, so validation preprocessing is not fully isolated.
 
-Whether the system is "good enough" for production depends on the maintenance context. An RMSE of 15 cycles with ±10 uncertainty is insufficient for safety-critical go/no-go decisions but highly valuable for scheduling optimization — moving from calendar-based to condition-based maintenance scheduling, where even coarse predictions yield 20–30% reductions in unplanned downtime.
+Neither these historical errors nor the simulated FD001 inputs establish fitness for maintenance scheduling or any safety-critical use.
 
 ---
 

@@ -24,7 +24,7 @@ python -m src.evaluate
 
 Training creates the scaler and model checkpoint; evaluation expects that checkpoint. The repository does not pin every library or bundle the model checkpoint, so report the runtime and actual metrics of your own run rather than assuming exact reproduction.
 
-The old course summary quoted roughly 15.62 RMSE and 11.43 MAE in cycles; treat these as **historically reported**, not a current verified benchmark. The baseline below is independently reproducible from the committed files.
+Earlier documentation quoted conflicting results: the former README listed 15.62 RMSE / 11.43 MAE, while the course report lists 15.11 RMSE / 12.07 MAE. Neither pair is tied here to a freshly reproduced run. Use a new evaluation with retained configuration and metrics before citing model performance. The baseline below is independently reproducible from the committed files.
 
 ### Reference baseline (standard library only)
 
