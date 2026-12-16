@@ -1,169 +1,63 @@
-# 🔥 Turbofan Engine Remaining Useful Life (RUL) Prediction
+# Turbofan Remaining Useful Life
 
-Predictive maintenance is rapidly transforming how aerospace and heavy industries manage their most critical physical assets. Instead of relying on rigid, schedule-based maintenance—which often leads to unnecessary downtime or catastrophic mid-flight failures—data-driven approaches allow engineers to target maintenance exactly when it's needed.
+A coursework benchmark using NASA C-MAPSS **simulated** turbofan data. The default model estimates remaining operation cycles from a fixed window of sensor readings. This is a benchmark, not an aviation maintenance tool.
 
-This project implements an end-to-end Machine Learning system for predicting the Remaining Useful Life (RUL) of turbofan engines using multi-sensor time-series data. Built on the NASA CMAPSS dataset, the system processes raw sensor telemetry, models degradation patterns using a hybrid sequence architecture, and serves real-time predictions through a FastAPI backend and a Streamlit dashboard.
+## What to review
 
----
+- [Dataset notes](dataset/readme.txt): FD001 has 100 run-to-failure training trajectories and 100 truncated test trajectories; it covers one operating condition and one fault mode.
+- [Preprocessing](src/preprocess.py): constructs RUL targets, caps them at 125 cycles, and applies a training-file min-max scaler.
+- [Training](src/train.py): the default model is CNN + bidirectional LSTM + attention. Training and validation windows are grouped by engine ID. The scaler is fit on the entire training file before this split, so the validation features are not fully isolated from preprocessing. The official FD001 test file is not used to fit that scaler.
+- [Evaluation](src/evaluate.py): one final window per test engine, with RMSE, MAE and the asymmetric NASA-style score. A separate Transformer training option exists; the default evaluator loads the CNN/BiLSTM checkpoint.
+- [Saved plot](outputs/plots/pred_vs_actual.png) and [course report](report/final_report.md): existing course artifacts, not results of a fresh retraining.
 
-## 🎯 Problem Statement
+## Reproduce the default benchmark
 
-**Remaining Useful Life (RUL)** is the number of operational cycles an engine has left before it reaches a critical state of failure. 
+From the repository root with Python 3.10+:
 
-Accurately forecasting RUL is a complex challenge because engine degradation is highly non-linear. Early in an engine's lifecycle, sensor readings remain stable. As wear and tear accumulate, slight sensor deviations cascade into rapid failure trajectories. By capturing these temporal dependencies, we can alert operators well in advance, minimizing downtime and optimizing maintenance schedules.
-
----
-
-## ⚙️ System Pipeline
-
-The architecture is designed to handle raw sensor logs and transform them into actionable intelligence:
-
-1. **Dataset Ingestion:** Raw CMAPSS text files containing engine ID, operational cycles, and 21 sensor readings are loaded.
-2. **Preprocessing:** Constant and uninformative sensors are dropped. Features are normalized to ensure stable gradient flow during training.
-3. **Sequence Generation:** Time-series data is converted into sliding windows (sequence length of 30) to capture temporal context rather than relying on isolated snapshots.
-4. **Model Inference:** Sequences are passed through a hybrid neural network designed for spatial and temporal feature extraction.
-5. **Prediction & Uncertainty:** The model outputs a continuous RUL value alongside Monte Carlo Dropout bounds to quantify predictive uncertainty.
-6. **Deployment:** The inference engine is wrapped in a FastAPI backend and visualized via a Streamlit dashboard.
-
----
-
-## 🧠 Model Architecture
-
-The core of the system is a **CNN + BiLSTM + Attention** neural network implemented in PyTorch. 
-
-* **Convolutional Neural Network (CNN):** A 1D convolutional layer scans across the sequence windows to extract localized, short-term sensor features (spatial representation).
-* **Bidirectional LSTM (BiLSTM):** The CNN feature maps are fed into a stacked Bidirectional LSTM. This captures long-term dependencies and degradation trends from both past and future contexts within the window.
-* **Attention Mechanism:** An attention layer weights the LSTM outputs, forcing the model to focus on the specific time steps where critical degradation signatures occur.
-* **Monte Carlo Dropout:** Dropout layers remain active during inference to generate a distribution of predictions, providing a confidence interval (mean ± std) rather than a fragile point estimate.
-
----
-
-## 📊 Results
-
-The model was evaluated on the held-out test engines (FD001 dataset).
-
-* **RMSE (Root Mean Square Error): ~15.62**
-* **MAE (Mean Absolute Error): ~11.43**
-
-**Why these metrics?** RMSE penalizes large errors heavily, which is crucial in predictive maintenance (predicting an engine will last 50 cycles longer than it actually will is a fatal error). An MAE of ~11 cycles means the model's predictions are, on average, within 11 flights of the exact failure point—highly viable for operational planning.
-
----
-
-## 📈 Visualizations
-
-The evaluation script automatically generates several analytical plots in the `outputs/plots/` directory:
-
-* **Predicted vs Actual RUL:** Visualizes how closely the model tracks the true degradation curve over an engine's lifecycle.
-* **Error Distribution:** A histogram showing the spread of prediction residuals, verifying that errors are normally distributed around zero.
-* **Sensor Degradation Trends:** Plots showing how critical sensors (e.g., temperature, pressure) behave as the engine approaches failure.
-* **Uncertainty Calibration:** Highlights the Monte Carlo confidence bounds around the predictions.
-
----
-
-## 🌐 Deployment Overview
-
-The project is structured for immediate deployment and interaction:
-
-* **FastAPI Backend (`api/main.py`):** Provides a high-performance REST API. The `/predict` endpoint accepts JSON payloads of sensor sequences and returns the computed RUL and variance.
-* **Streamlit Frontend (`app/streamlit_app.py`):** A clean, interactive dashboard. Users can select an engine ID, view real-time sensor streams, and run model inference with one click.
-
----
-
-## 🚀 Local Deployment Guide
-
-You can run the entire system locally from scratch by following these steps.
-
-### 🔹 Step 1 — Clone Repo
-```bash
-git clone https://github.com/abhinavsaha24/turbofan-rul-prediction-system.git
-cd turbofan-rul-prediction-system
+```sh
+python -m venv .venv
+# Activate .venv for your shell.
+python -m pip install -r requirements.txt
+python -m src.train
+python -m src.evaluate
 ```
 
-### 🔹 Step 2 — Create Virtual Environment
-**Windows:**
-```bash
-python -m venv venv
-venv\Scripts\activate
+Training creates the scaler and model checkpoint; evaluation expects that checkpoint. The repository does not pin every library or bundle the model checkpoint, so report the runtime and actual metrics of your own run rather than assuming exact reproduction.
+
+The old course summary quoted roughly 15.62 RMSE and 11.43 MAE in cycles; treat these as **historically reported**, not a current verified benchmark. The baseline below is independently reproducible from the committed files.
+
+### Reference baseline (standard library only)
+
+Predict the mean observed training lifetime minus the test engine's last observed cycle. Clamp the prediction to 0–125 cycles; cap the test labels at 125 to match the evaluator. This uses no sensors and never fits to test labels.
+
+```python
+from math import sqrt
+from pathlib import Path
+from statistics import mean
+
+def final_cycles(file):
+    result = {}
+    for line in Path("dataset", file).read_text().splitlines():
+        engine, cycle, *_ = line.split()
+        key, value = int(engine), int(cycle)
+        result[key] = max(value, result.get(key, 0))
+    return result
+
+lifetime = mean(final_cycles("train_FD001.txt").values())
+test = final_cycles("test_FD001.txt")
+actual = [min(125, int(line)) for line in Path("dataset/RUL_FD001.txt").read_text().split()]
+errors = [min(125, max(0, lifetime - test[i])) - y for i, y in enumerate(actual, 1)]
+print(f"n={len(errors)} MAE={mean(map(abs, errors)):.2f} RMSE={sqrt(mean(e*e for e in errors)):.2f}")
 ```
 
-**Mac/Linux:**
-```bash
-python3 -m venv venv
-source venv/bin/activate
-```
+Run from the repository root. Expected: `n=100 MAE=26.94 RMSE=36.08` (cycles).
 
-### 🔹 Step 3 — Install Requirements
-```bash
-pip install -r requirements.txt
-```
+## Try the interfaces locally
 
-### 🔹 Step 4 — Set PYTHONPATH (Windows users)
-```bash
-set PYTHONPATH=.
-```
-*(Mac/Linux users can run `export PYTHONPATH=.`)*
+After training, run `python -m uvicorn api.main:app --port 8000` for [FastAPI](api/main.py) or `python -m streamlit run app/streamlit_app.py` for [Streamlit](app/streamlit_app.py). The API exposes `/health`, `/model/info` (input feature order) and `/docs`, along with the prediction endpoint.
 
-### 🔹 Step 5 — Run Pipeline
-Execute the machine learning pipeline sequentially:
-```bash
-python src/preprocess.py
-python src/train.py
-python src/evaluate.py
-```
+Multiple dropout passes provide an exploratory indication of model variation. The displayed mean ± two standard deviations is **not a validated 95% coverage guarantee**. Results for FD001 do not establish performance across other operating conditions, faults or real aircraft.
 
-### 🔹 Step 6 — Run API
-Start the FastAPI server:
-```bash
-python -m uvicorn api.main:app --reload
-```
-Open the interactive documentation at: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+## Contributors
 
-### 🔹 Step 7 — Run UI
-Start the Streamlit dashboard:
-```bash
-python -m streamlit run app/streamlit_app.py
-```
-The dashboard will automatically open at: [http://localhost:8501](http://localhost:8501)
-
----
-
-## 📁 Project Structure
-
-```text
-turbofan-rul-prediction-system/
-├── api/                  # FastAPI deployment code
-├── app/                  # Streamlit dashboard UI
-├── data/                 # Processed numpy sequences and scalers
-├── dataset/              # Raw CMAPSS text files (train, test, RUL)
-├── notebooks/            # Exploratory Data Analysis (EDA)
-├── outputs/              # Saved model weights and evaluation plots
-├── src/                  # Core ML modules (config, dataset, model, train)
-└── requirements.txt      # Project dependencies
-```
-
----
-
-## ⚠️ Limitations
-
-* **Hardware constraints:** The current training loop defaults to CPU execution. While sufficient for the FD001 dataset, scaling to larger CMAPSS subsets will require GPU acceleration.
-* **Operational scope:** This model is trained exclusively on single-operating-condition engines (FD001). Engines operating across multiple fault modes or varying altitudes/mach numbers require dataset expansion.
-* **Inference latency:** Monte Carlo Dropout requires 50 stochastic forward passes per prediction, slightly increasing inference time compared to standard deterministic models.
-
----
-
-## 🚀 Future Work
-
-* **Transformer Integration:** Upgrading the sequence processing layer from BiLSTMs to a full Time-Series Transformer architecture.
-* **Multi-Dataset Training:** Extending the pipeline to handle FD002, FD003, and FD004, enabling the model to generalize across complex, multi-regime operational conditions.
-* **Edge Deployment:** Quantizing the model weights via ONNX to run directly on edge hardware embedded near the physical sensors.
-
----
-
-## 👨‍💻 Contributors
-
-* **Abhinav Kumar** (1024031186)
-* **Aditya Singh** (1024031177)
-* **Suryansh Chauhan** (1024031017)
-
-**Batch:** 2C81  
-**Subject:** AI for Engineering
+Abhinav Kumar, Aditya Singh and Suryansh Chauhan.
